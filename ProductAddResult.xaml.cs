@@ -41,17 +41,17 @@ namespace AutoPhotoEditor
 
         private void Window_Closed(object sender, EventArgs e)
         {
-            try
-            {
-                if (_xlService.IsLogged)
-                {
-                    _xlService.Logout();
-                }
-            }
-            catch (Exception logoutEx)
-            {
-                MessageBox.Show($"Nie udało się wylogować z XLa. {logoutEx.Message}", "Błąd", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            //try
+            //{
+            //    if (_xlService.IsLogged)
+            //    {
+            //        _xlService.Logout();
+            //    }
+            //}
+            //catch (Exception logoutEx)
+            //{
+            //    MessageBox.Show($"Nie udało się wylogować z XLa. {logoutEx.Message}", "Błąd", MessageBoxButton.OK, MessageBoxImage.Error);
+            //}
         }
 
         private void Window_KeyDown(object sender, KeyEventArgs e)
