@@ -10,7 +10,7 @@
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         WindowStyle="SingleBorderWindow"
-        Closed="Window_Closed" KeyDown="Window_KeyDown">
+        KeyDown="Window_KeyDown">
 
     <Grid Margin="20,10">
         <Grid.RowDefinitions>

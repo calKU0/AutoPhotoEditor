@@ -1,5 +1,3 @@
-﻿using AutoPhotoEditor.Interfaces;
-using SixLabors.ImageSharp;
 using System.Diagnostics;
 using System.IO;
 
@@ -7,6 +5,9 @@ namespace AutoPhotoEditor.Services
 {
     public class ImageProcessingService : IImageProcessingService
     {
+        private const string ResizeMaxDimension = "900";
+        private const string WatermarkOpacity = "0.5";
+
         private readonly string _tempFolder;
         private readonly string _outputFolder;
         private readonly string _outputFolderWithoutWatermark;
@@ -39,114 +40,133 @@ namespace AutoPhotoEditor.Services
             _pythonWatermarkScriptPath = pythonWatermarkScriptPath;
         }
 
-        public async Task<(string? withWatermark, string withoutWatermark, string cleanPngImage)> ProcessImageAsync(
+        public async Task<ProcessedImages> ProcessImageAsync(
             string filePath,
+            ImageProcessingOptions options,
             Action<string> statusCallback,
-            CancellationToken token,
-            bool removeBg,
-            bool crop,
-            bool scale,
-            bool addWatermark,
-            string ext,
-            string model)
+            CancellationToken token)
         {
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("File not found.", filePath);
 
             string fileBase = Path.GetFileNameWithoutExtension(filePath);
-            string extension = Path.GetExtension(filePath).ToLowerInvariant();
             string currentImagePath = filePath;
+            var tempArtifacts = new List<string>();
 
             statusCallback("Ładuje zdjęcie...");
+            token.ThrowIfCancellationRequested();
 
-            if (removeBg)
+            if (options.RemoveBackground)
             {
                 statusCallback("Usuwam tło...");
                 string bgRemovedPath = Path.Combine(_tempFolder, fileBase + "_bg_removed.png");
-                await RunPythonRemoveBgAsync(filePath, bgRemovedPath, model);
+                await RunRemoveBgAsync(filePath, bgRemovedPath, options.Model, token).ConfigureAwait(false);
+                tempArtifacts.Add(bgRemovedPath);
                 currentImagePath = bgRemovedPath;
             }
 
             // temp working file
             string workingPath = Path.Combine(_tempFolder, fileBase + "_working.png");
             File.Copy(currentImagePath, workingPath, true);
+            tempArtifacts.Add(workingPath);
 
-            string cleanPng = string.Empty;
-
-            if (crop)
+            string? cleanPngPath = null;
+            if (options.Crop)
             {
                 statusCallback("Kadruje...");
                 string croppedPath = Path.Combine(_tempFolder, fileBase + "_cropped.png");
-                await RunPythonAsync(_pythonCropScriptPath, workingPath, croppedPath);
+                await RunPythonAsync(token, _pythonCropScriptPath, workingPath, croppedPath).ConfigureAwait(false);
+                tempArtifacts.Add(croppedPath);
                 workingPath = croppedPath;
-                cleanPng = Path.Combine(_archiveCleanPngFolder, Path.GetFileName(workingPath));
-                File.Copy(workingPath, cleanPng, true);
+                cleanPngPath = croppedPath; // cropped-only image, staged for the clean-png archive
             }
 
-            if (scale)
+            if (options.Scale)
             {
                 statusCallback("Skaluje...");
-                string resizedPath = Path.Combine(_tempFolder, fileBase + "_resized." + ext);
-                await RunPythonAsync(_pythonResizeScriptPath, workingPath, resizedPath, "900");
+                string resizedPath = Path.Combine(_tempFolder, fileBase + "_resized." + options.Extension);
+                await RunPythonAsync(token, _pythonResizeScriptPath, workingPath, resizedPath, ResizeMaxDimension).ConfigureAwait(false);
+                tempArtifacts.Add(resizedPath);
                 workingPath = resizedPath;
             }
 
-            string withoutWatermarkPath = Path.Combine(_outputFolderWithoutWatermark, fileBase + "_processed." + ext);
+            string withoutWatermarkPath = Path.Combine(_tempFolder, fileBase + "_processed." + options.Extension);
             File.Copy(workingPath, withoutWatermarkPath, true);
+            tempArtifacts.Add(withoutWatermarkPath);
 
             string? withWatermarkPath = null;
-            if (addWatermark)
+            if (options.AddWatermark)
             {
                 statusCallback("Nakładam znak wodny...");
-                withWatermarkPath = Path.Combine(_outputFolder, fileBase + "_watermarked." + ext);
-                await RunPythonAsync(_pythonWatermarkScriptPath, workingPath, withWatermarkPath, _watermarkPath, "0.5");
+                withWatermarkPath = Path.Combine(_tempFolder, fileBase + "_watermarked." + options.Extension);
+                await RunPythonAsync(token, _pythonWatermarkScriptPath, workingPath, withWatermarkPath, _watermarkPath, WatermarkOpacity).ConfigureAwait(false);
+                tempArtifacts.Add(withWatermarkPath);
             }
 
-            // Archive original
-            string archivedPath = Path.Combine(_archiveFolder, Path.GetFileName(filePath));
-            if (File.Exists(archivedPath)) File.Delete(archivedPath);
-            File.Move(filePath, archivedPath);
+            // Archive the original so the input folder stays clean and Refresh can re-run it.
+            string archivedOriginalPath = Path.Combine(_archiveFolder, Path.GetFileName(filePath));
+            if (File.Exists(archivedOriginalPath)) File.Delete(archivedOriginalPath);
+            File.Move(filePath, archivedOriginalPath);
 
             statusCallback("Done.");
-            return (withWatermarkPath, withoutWatermarkPath, cleanPng);
+            return new ProcessedImages(archivedOriginalPath, withWatermarkPath, withoutWatermarkPath, cleanPngPath, tempArtifacts);
         }
 
-        private async Task RunPythonAsync(string scriptPath, params string[] args)
+        public async Task SaveToOutputAsync(ProcessedImages processed)
         {
-            var psi = new ProcessStartInfo
+            await Task.Run(() =>
             {
-                FileName = "python",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+                if (processed.WatermarkedPath is not null && File.Exists(processed.WatermarkedPath))
+                    CopyTo(_outputFolder, processed.WatermarkedPath);
 
-            string Quote(string s) => $"\"{s}\"";
-            psi.Arguments = string.Join(" ", new[] { Quote(scriptPath) }.Concat(args.Select(Quote)));
+                if (File.Exists(processed.WithoutWatermarkPath))
+                    CopyTo(_outputFolderWithoutWatermark, processed.WithoutWatermarkPath);
 
-            using var process = Process.Start(psi);
-            if (process == null)
-                throw new InvalidOperationException("Failed to start process.");
+                if (processed.CleanPngPath is not null && File.Exists(processed.CleanPngPath))
+                    CopyTo(_archiveCleanPngFolder, processed.CleanPngPath);
+            }).ConfigureAwait(false);
+        }
 
-            string error = await process.StandardError.ReadToEndAsync();
-            string outputLog = await process.StandardOutput.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode != 0)
+        public void DiscardTemp(ProcessedImages processed)
+        {
+            foreach (string path in processed.TempArtifacts)
             {
-                Debug.WriteLine(error);
-                Debug.WriteLine(outputLog);
-                throw new Exception($"Python error: {error}");
+                try
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+                catch (IOException ex)
+                {
+                    Debug.WriteLine($"Failed to delete temp file '{path}': {ex.Message}");
+                }
             }
         }
 
-        private async Task RunPythonRemoveBgAsync(string inputPath, string outputPath, string model)
+        private static void CopyTo(string targetFolder, string sourceFile)
         {
-            var arguments = $"i -a -m \"{model}\" \"{inputPath}\" \"{outputPath}\"";
+            string target = Path.Combine(targetFolder, Path.GetFileName(sourceFile));
+            File.Copy(sourceFile, target, true);
+        }
+
+        private Task RunPythonAsync(CancellationToken token, string scriptPath, params string[] args)
+        {
+            static string Quote(string s) => $"\"{s}\"";
+            string arguments = string.Join(" ", new[] { Quote(scriptPath) }.Concat(args.Select(Quote)));
+            return RunProcessAsync("python", arguments, "Python", token);
+        }
+
+        private Task RunRemoveBgAsync(string inputPath, string outputPath, string model, CancellationToken token)
+        {
+            string arguments = $"i -a -m \"{model}\" \"{inputPath}\" \"{outputPath}\"";
+            return RunProcessAsync("rembg", arguments, "rembg CLI", token);
+        }
+
+        private static async Task RunProcessAsync(string fileName, string arguments, string errorLabel, CancellationToken token)
+        {
             var psi = new ProcessStartInfo
             {
-                FileName = "rembg",
+                FileName = fileName,
                 Arguments = arguments,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -154,19 +174,36 @@ namespace AutoPhotoEditor.Services
                 CreateNoWindow = true
             };
 
-            using var process = Process.Start(psi);
-            if (process == null)
-                throw new InvalidOperationException("Failed to start 'rembg' process.");
+            using var process = Process.Start(psi)
+                ?? throw new InvalidOperationException($"Failed to start '{fileName}' process.");
 
-            string error = await process.StandardError.ReadToEndAsync();
-            string outputLog = await process.StandardOutput.ReadToEndAsync();
-            await process.WaitForExitAsync();
+            // Read both streams concurrently to avoid a pipe-buffer deadlock.
+            Task<string> errorTask = process.StandardError.ReadToEndAsync();
+            Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+
+            try
+            {
+                await process.WaitForExitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill(entireProcessTree: true);
+                }
+                catch { /* process already gone */ }
+                throw;
+            }
+
+            string error = await errorTask.ConfigureAwait(false);
+            string outputLog = await outputTask.ConfigureAwait(false);
 
             if (process.ExitCode != 0)
             {
                 Debug.WriteLine(error);
                 Debug.WriteLine(outputLog);
-                throw new Exception($"rembg CLI error: {error}");
+                throw new Exception($"{errorLabel} error: {error}");
             }
         }
     }

@@ -1,4 +1,4 @@
-﻿namespace AutoPhotoEditor.Interfaces
+﻿namespace AutoPhotoEditor.Services
 {
     public interface IXlService
     {

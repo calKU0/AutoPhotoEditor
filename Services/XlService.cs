@@ -1,5 +1,4 @@
-﻿using AutoPhotoEditor.Interfaces;
-using AutoPhotoEditor.Models;
+﻿using AutoPhotoEditor.Models;
 using cdn_api;
 
 namespace AutoPhotoEditor.Services

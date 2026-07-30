@@ -1,5 +1,5 @@
-﻿using AutoPhotoEditor.Interfaces;
 using AutoPhotoEditor.Models;
+using AutoPhotoEditor.Services;
 using System.Windows;
 using System.Windows.Input;
 
@@ -37,21 +37,6 @@ namespace AutoPhotoEditor
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
             DialogResult = false;
-        }
-
-        private void Window_Closed(object sender, EventArgs e)
-        {
-            //try
-            //{
-            //    if (_xlService.IsLogged)
-            //    {
-            //        _xlService.Logout();
-            //    }
-            //}
-            //catch (Exception logoutEx)
-            //{
-            //    MessageBox.Show($"Nie udało się wylogować z XLa. {logoutEx.Message}", "Błąd", MessageBoxButton.OK, MessageBoxImage.Error);
-            //}
         }
 
         private void Window_KeyDown(object sender, KeyEventArgs e)
