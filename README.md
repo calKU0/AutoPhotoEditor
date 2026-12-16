@@ -22,6 +22,22 @@ AutoPhotoEditor is a powerful and automated photo processing pipeline built usin
   - Allows users to save the image to a product card in Comarch ERP XL via `cdn_api`.
   - Provides an option to delete images from the saved folder.
 
+## Screenshots
+
+The photo is a sample image.
+
+### Comparison
+
+The original photo next to the one with the background removed.
+
+![Comparison](Screenshots/compare.png)
+
+### Result
+
+The finished photo, cropped, scaled and watermarked.
+
+![Result](Screenshots/result.png)
+
 ## Technologies Used
 
 - **Python** - Core image processing and automation logic
